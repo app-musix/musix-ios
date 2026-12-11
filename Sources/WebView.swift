@@ -8,6 +8,7 @@ struct WebView: UIViewRepresentable {
     let url: String?
     let onLoadFailure: () -> Void
     let onOpenSettings: () -> Void
+    let onSettingsSaved: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onLoadFailure: onLoadFailure, onOpenSettings: onOpenSettings)
@@ -18,6 +19,9 @@ struct WebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.applicationNameForUserAgent = "MusixIOS/\(AppInfo.version)"
+        config.userContentController.addScriptMessageHandler(
+            ShellBridge(onSaved: onSettingsSaved), contentWorld: .page, name: "musix"
+        )
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.uiDelegate = context.coordinator

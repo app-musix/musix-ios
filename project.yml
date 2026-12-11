@@ -1,0 +1,56 @@
+name: MUSIX
+options:
+  bundleIdPrefix: app.musix
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    # Fonte única da versão do app (o CI publica o IPA com este número).
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "100"
+targets:
+  MUSIX:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.musix.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: MUSIX
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIBackgroundModes: [audio]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # O servidor e o Tailscale respondem em http puro; o endereço é digitado no app.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: O MUSIX se conecta ao seu servidor de músicas na rede local.
+  MUSIXTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: MUSIX
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MUSIX:
+    build:
+      targets:
+        MUSIX: all
+        MUSIXTests: [test]
+    test:
+      targets:
+        - MUSIXTests

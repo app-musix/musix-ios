@@ -1,0 +1,115 @@
+name: build
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Versão
+        id: v
+        run: |
+          version=$(sed -n 's/.*MARKETING_VERSION: "\(.*\)"/\1/p' project.yml | head -1)
+          IFS=. read -r major minor patch <<<"$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$((major * 10000 + minor * 100 + patch))" >> "$GITHUB_OUTPUT"
+
+      - name: Gerar o projeto (XcodeGen)
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Testes
+        run: |
+          set -o pipefail
+          udid=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          print(next(d['udid'] for runtime, items in devices.items() if 'iOS' in runtime for d in items if 'iPhone' in d['name']))")
+          xcodebuild test -project MUSIX.xcodeproj -scheme MUSIX -destination "id=$udid" \
+            CODE_SIGNING_ALLOWED=NO | tail -40
+
+      - name: IPA sem assinatura (o SideStore assina no aparelho)
+        run: |
+          set -o pipefail
+          xcodebuild build -project MUSIX.xcodeproj -scheme MUSIX -configuration Release -sdk iphoneos \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ steps.v.outputs.code }} | tail -20
+          app=build/Build/Products/Release-iphoneos/MUSIX.app
+          rm -rf Payload && mkdir Payload && cp -R "$app" Payload/
+          zip -qry "MUSIX-${{ steps.v.outputs.version }}.ipa" Payload
+
+      - name: Conferir o app (id, áudio em segundo plano, ícone)
+        run: |
+          app=build/Build/Products/Release-iphoneos/MUSIX.app
+          plist="$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" = "app.musix.ios"
+          /usr/libexec/PlistBuddy -c 'Print :UIBackgroundModes' "$plist" | grep -q audio
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$plist")" = "15.0"
+          ls "$app" | grep -q "AppIcon"
+          unzip -l "MUSIX-${{ steps.v.outputs.version }}.ipa" | grep -q "Payload/MUSIX.app/MUSIX"
+          shasum -a 256 "MUSIX-${{ steps.v.outputs.version }}.ipa" | tee "MUSIX-${{ steps.v.outputs.version }}.ipa.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MUSIX-${{ steps.v.outputs.version }}.ipa
+          path: MUSIX-${{ steps.v.outputs.version }}.ipa
+
+      - name: Publicar o Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::notice::A versão $VERSION já tem Release: suba MARKETING_VERSION em project.yml para publicar."
+            exit 0
+          fi
+          latest=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty' | sed 's/^v//')
+          if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+            echo "::error::A versão $VERSION é menor que a última publicada ($latest)."
+            exit 1
+          fi
+          notes=$(awk -v v="## $VERSION" '$0 ~ "^"v" "||$0==v {f=1; next} /^## /{f=0} f' CHANGELOG.md)
+          size=$(stat -f%z "MUSIX-$VERSION.ipa")
+          sha=$(cut -d' ' -f1 "MUSIX-$VERSION.ipa.sha256")
+          python3 - "$VERSION" "$size" "$sha" "$notes" <<'PY'
+          import json, sys, datetime
+          version, size, sha, notes = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+          repo = "https://github.com/app-musix/musix-ios"
+          source = {
+              "name": "MUSIX",
+              "identifier": "app.musix.source",
+              "subtitle": "O player de música do seu servidor",
+              "apps": [{
+                  "name": "MUSIX",
+                  "bundleIdentifier": "app.musix.ios",
+                  "developerName": "MUSIX",
+                  "subtitle": "Player do servidor MUSIX",
+                  "localizedDescription": "Mostra o cliente web do seu servidor MUSIX, com troca automática entre casa e VPN.",
+                  "iconURL": "https://raw.githubusercontent.com/app-musix/musix-ios/main/icon.png",
+                  "tintColor": "111111",
+                  "versions": [{
+                      "version": version,
+                      "date": datetime.date.today().isoformat(),
+                      "downloadURL": f"{repo}/releases/download/v{version}/MUSIX-{version}.ipa",
+                      "size": size,
+                      "sha256": sha,
+                      "minOSVersion": "15.0",
+                      "localizedDescription": notes or "Sem notas.",
+                  }],
+              }],
+              "news": [],
+          }
+          json.dump(source, open("source.json", "w"), indent=2, ensure_ascii=False)
+          PY
+          gh release create "v$VERSION" "MUSIX-$VERSION.ipa" "MUSIX-$VERSION.ipa.sha256" source.json \
+            --title "MUSIX iOS $VERSION" --notes "${notes:-Sem notas.}"

@@ -12,7 +12,8 @@ struct ContentView: View {
             WebView(
                 url: connection.serverURL,
                 onLoadFailure: { connection.reportLoadFailure() },
-                onOpenSettings: { showSettings = true }
+                onOpenSettings: { showSettings = true },
+                onSettingsSaved: { connection.recheck() }
             )
             if connection.serverURL == nil {
                 offlineOverlay

@@ -28,19 +28,13 @@ struct ContentView: View {
         }
     }
 
+    /// Tela "sem servidor" no estilo MUSIX, com o mini-jogo (ver OfflineView).
     private var offlineOverlay: some View {
-        VStack(spacing: 14) {
-            Text(Settings.localUrl.isEmpty ? "Configure o endereço do servidor" : "Procurando o servidor…")
-                .foregroundColor(.white.opacity(0.7))
-            Button("Tentar de novo") { connection.recheck() }
-                .buttonStyle(.borderedProminent)
-                .tint(.white)
-                .foregroundColor(.black)
-            Button("Ajustes") { showSettings = true }
-                .buttonStyle(.bordered)
-                .tint(.white)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(background)
+        OfflineView(
+            needsAddress: Settings.localUrl.isEmpty,
+            onRetry: { connection.recheck() },
+            onSettings: { showSettings = true }
+        )
+        .ignoresSafeArea()
     }
 }
